@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>多Agent协同辩论系统</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'Microsoft YaHei', sans-serif; background: #0f172a; color: #e2e8f0; min-height: 100vh; }
+  .container { max-width: 900px; margin: 0 auto; padding: 2rem; }
+  h1 { font-size: 2rem; text-align: center; margin-bottom: 0.5rem; background: linear-gradient(135deg, #667eea, #f093fb); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .subtitle { text-align: center; color: #94a3b8; margin-bottom: 2rem; }
+  .card { background: #1e293b; border-radius: 12px; padding: 1.5rem; margin-bottom: 1rem; border: 1px solid #334155; }
+  .card h3 { margin-bottom: 1rem; color: #cbd5e1; }
+  input, textarea, select { width: 100%; padding: 0.75rem; background: #0f172a; border: 1px solid #475569; border-radius: 8px; color: #e2e8f0; font-size: 1rem; font-family: inherit; }
+  textarea { resize: vertical; min-height: 80px; }
+  .roles-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 0.75rem; margin: 1rem 0; }
+  .role-chip { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.75rem; border-radius: 8px; cursor: pointer; border: 2px solid transparent; transition: all 0.2s; background: #0f172a; user-select: none; }
+  .role-chip.selected { border-color: #667eea; background: #1e293b; box-shadow: 0 0 12px rgba(102, 126, 234, 0.3); }
+  .role-chip .emoji { font-size: 1.5rem; }
+  .role-chip .name { font-weight: 600; }
+  .role-chip .desc { font-size: 0.8rem; color: #94a3b8; }
+  .btn { display: inline-block; padding: 0.75rem 2rem; border-radius: 8px; border: none; font-size: 1.1rem; cursor: pointer; transition: all 0.2s; font-weight: 600; }
+  .btn-primary { background: linear-gradient(135deg, #667eea, #764ba2); color: white; width: 100%; }
+  .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 4px 16px rgba(102, 126, 234, 0.4); }
+  .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+  .api-section { display: grid; grid-template-columns: 2fr 1fr; gap: 1rem; }
+  .status { text-align: center; margin: 0.5rem 0; color: #94a3b8; font-size: 0.9rem; }
+  .nav { text-align: right; margin-bottom: 1rem; }
+  .nav a { color: #667eea; text-decoration: none; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="nav"><a href="/debate">查看辩论记录 →</a></div>
+  <h1>🧠 多Agent协同辩论系统</h1>
+  <p class="subtitle">Multi-Agent Collaborative Multi-Role Debate & Consensus</p>
+
+  <div class="card">
+    <h3>🔑 API 配置</h3>
+    <div class="api-section">
+      <input type="text" id="apiKey" placeholder="DeepSeek API Key (sk-...)" value="">
+      <select id="model" style="width:100%; padding:0.75rem; background:#0f172a; border:1px solid #475569; border-radius:8px; color:#e2e8f0;">
+        <option value="deepseek-chat">deepseek-chat</option>
+        <option value="deepseek-reasoner">deepseek-reasoner (R1)</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>📋 辩论议题</h3>
+    <textarea id="topic" placeholder="输入辩论议题，例如：人工智能对人类利大于弊"></textarea>
+  </div>
+
+  <div class="card">
+    <h3>🎭 选择参与角色 <span id="roleCount" style="font-weight:normal;font-size:0.9rem;color:#94a3b8;"></span></h3>
+    <div class="roles-grid" id="rolesGrid"></div>
+  </div>
+
+  <div class="card">
+    <h3>⚙️ 辩论设置</h3>
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:1rem;">
+      <div>
+        <label style="color:#94a3b8;">交叉辩论轮次</label>
+        <input type="number" id="rounds" value="3" min="1" max="5">
+      </div>
+    </div>
+  </div>
+
+  <button class="btn btn-primary" id="startBtn" onclick="startDebate()">🚀 开始辩论</button>
+  <div class="status" id="status"></div>
+</div>
+
+<script>
+  const ROLES = {{ roles | tojson }};
+  const ROLE_ORDER = {{ ['moderator','proponent','opponent','analyst','ethicist','innovator','skeptic','pragmatist','futurist','synthesizer'] | tojson }};
+
+  function renderRoles() {
+    const grid = document.getElementById('rolesGrid');
+    grid.innerHTML = ROLE_ORDER.filter(r => ROLES[r]).map(id => {
+      const r = ROLES[id];
+      return `<div class="role-chip selected" data-role="${id}" onclick="toggleRole(this)" style="border-color:${r.color}40">
+        <span class="emoji">${r.emoji}</span>
+        <div>
+          <div class="name">${r.name}</div>
+          <div class="desc">${r.description}</div>
+        </div>
+      </div>`;
+    }).join('');
+    updateCount();
+  }
+
+  function toggleRole(chip) { chip.classList.toggle('selected'); updateCount(); }
+  function updateCount() {
+    document.getElementById('roleCount').textContent =
+      `(已选 ${document.querySelectorAll('.role-chip.selected').length} 个)`;
+  }
+
+  function getSelectedRoles() {
+    return Array.from(document.querySelectorAll('.role-chip.selected'))
+      .map(c => c.dataset.role);
+  }
+
+  async function startDebate() {
+    const topic = document.getElementById('topic').value.trim();
+    const apiKey = document.getElementById('apiKey').value.trim();
+    if (!topic) return alert('请输入辩论议题');
+    if (!apiKey) return alert('请输入 DeepSeek API Key');
+
+    const btn = document.getElementById('startBtn');
+    const status = document.getElementById('status');
+    btn.disabled = true;
+    status.textContent = '辩论进行中...请在新标签页查看实时进度';
+
+    try {
+      const res = await fetch('/api/debate/start', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          topic, api_key: apiKey,
+          model: document.getElementById('model').value,
+          rounds: parseInt(document.getElementById('rounds').value),
+          roles: getSelectedRoles(),
+        })
+      });
+      const data = await res.json();
+      if (data.error) { status.textContent = '❌ ' + data.error; }
+      else {
+        status.textContent = '✅ 辩论已开始！ID: ' + data.debate_id;
+        window.open('/debate?id=' + data.debate_id, '_blank');
+      }
+    } catch(e) {
+      status.textContent = '❌ 连接失败: ' + e.message;
+    }
+    btn.disabled = false;
+  }
+
+  renderRoles();
+</script>
+</body>
+</html>

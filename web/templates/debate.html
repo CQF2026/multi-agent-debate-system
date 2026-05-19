@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>实时辩论监控</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'Microsoft YaHei', monospace; background: #0f172a; color: #e2e8f0; min-height: 100vh; }
+  .header { background: #1e293b; padding: 1rem 2rem; border-bottom: 1px solid #334155; display: flex; justify-content: space-between; align-items: center; }
+  .header h2 { font-size: 1.2rem; }
+  .topic-badge { background: #667eea; padding: 0.25rem 0.75rem; border-radius: 20px; font-size: 0.85rem; }
+  .main { display: flex; height: calc(100vh - 60px); }
+  .sidebar { width: 260px; background: #1e293b; padding: 1rem; overflow-y: auto; border-right: 1px solid #334155; }
+  .sidebar h3 { color: #94a3b8; margin-bottom: 0.75rem; font-size: 0.85rem; text-transform: uppercase; }
+  .agent-card { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.75rem; margin-bottom: 0.5rem; border-radius: 8px; background: #0f172a; cursor: pointer; transition: all 0.2s; border: 1px solid transparent; }
+  .agent-card:hover { border-color: #475569; }
+  .agent-card .emoji { font-size: 1.3rem; }
+  .agent-card .name { font-size: 0.9rem; font-weight: 500; }
+  .agent-card .score { margin-left: auto; font-weight: 700; font-size: 0.85rem; }
+  .content-area { flex: 1; padding: 1.5rem; overflow-y: auto; }
+  .phase-header { text-align: center; padding: 1rem; margin-bottom: 1.5rem; background: linear-gradient(135deg, #667eea22, #764ba222); border-radius: 12px; border: 1px solid #667eea44; }
+  .phase-header .phase-title { font-size: 1.3rem; font-weight: 700; color: #667eea; }
+  .speech-card { margin-bottom: 1rem; padding: 1rem; border-radius: 8px; background: #1e293b; border-left: 4px solid #667eea; animation: fadeIn 0.3s; }
+  @keyframes fadeIn { from { opacity:0; transform: translateY(10px); } to { opacity:1; transform: translateY(0); } }
+  .speech-card .speaker { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.5rem; }
+  .speech-card .speaker-name { font-weight: 600; }
+  .speech-card .speaker-role { font-size: 0.8rem; color: #94a3b8; }
+  .speech-card .content { line-height: 1.7; color: #cbd5e1; }
+  .vote-card { margin-bottom: 1rem; padding: 1rem; border-radius: 8px; background: #1e293b; border-left: 4px solid #f59e0b; }
+  .vote-card .score-big { font-size: 2rem; font-weight: 700; color: #f59e0b; }
+  .report-section { padding: 1.5rem; background: #1e293b; border-radius: 12px; border: 2px solid #667eea; margin-top: 1rem; white-space: pre-wrap; line-height: 1.8; }
+  .placeholder { text-align: center; color: #64748b; padding: 4rem; }
+  .status-bar { padding: 0.5rem 1rem; background: #0f172a; border-bottom: 1px solid #334155; display: flex; gap: 1rem; font-size: 0.85rem; color: #94a3b8; }
+  .status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #22c55e; animation: pulse 1.5s infinite; }
+  @keyframes pulse { 50% { opacity: 0.4; } }
+</style>
+</head>
+<body>
+<div class="header">
+  <h2>🧠 多Agent协同辩论 · 实时监控</h2>
+  <span class="topic-badge" id="topicDisplay">等待辩论开始...</span>
+</div>
+<div class="status-bar">
+  <span><span class="status-dot"></span> 实时连接</span>
+  <span id="phaseInfo">等待中...</span>
+  <span id="msgCount">消息: 0</span>
+</div>
+<div class="main">
+  <div class="sidebar" id="sidebar">
+    <h3>参与角色</h3>
+    <div id="agentList"></div>
+  </div>
+  <div class="content-area" id="content">
+    <div class="placeholder">
+      <div style="font-size:4rem;margin-bottom:1rem;">🧠</div>
+      <h3>等待辩论开始</h3>
+      <p style="margin-top:0.5rem;">在首页配置议题并启动辩论后，此处将实时显示辩论过程。</p>
+      <a href="/" style="color:#667eea;">← 返回首页配置辩论</a>
+    </div>
+  </div>
+</div>
+
+<script>
+  const params = new URLSearchParams(window.location.search);
+  const debateId = params.get('id') || 'unknown';
+  let msgCount = 0;
+  let agents = {};
+
+  const ws = new WebSocket(`ws://${window.location.host}/ws/debate/${debateId}`);
+  ws.onmessage = (event) => {
+    const {type, data} = JSON.parse(event.data);
+    handleEvent(type, data);
+  };
+  ws.onclose = () => {
+    document.querySelector('.status-dot').style.background = '#ef4444';
+    document.querySelector('.status-dot').style.animation = 'none';
+    document.querySelector('.status-bar').innerHTML += '<span style="color:#ef4444;">连接已断开</span>';
+  };
+
+  function handleEvent(type, data) {
+    if (type === 'phase') {
+      document.getElementById('phaseInfo').textContent = data.title;
+      const content = document.getElementById('content');
+      if (content.querySelector('.placeholder')) content.innerHTML = '';
+      content.insertAdjacentHTML('beforeend',
+        `<div class="phase-header"><div class="phase-title">📌 ${data.title}</div></div>`);
+    }
+    else if (type === 'speech') {
+      msgCount++;
+      document.getElementById('msgCount').textContent = `消息: ${msgCount}`;
+      document.getElementById('topicDisplay').textContent = data.content.substr(0,50) + '...';
+      agents[data.role] = {name: data.name, emoji: data.emoji, color: data.color, role: data.role};
+
+      const content = document.getElementById('content');
+      if (content.querySelector('.placeholder')) content.innerHTML = '';
+      content.insertAdjacentHTML('beforeend',
+        `<div class="speech-card" style="border-left-color:${data.color}">
+          <div class="speaker">
+            <span class="emoji">${data.emoji}</span>
+            <span class="speaker-name" style="color:${data.color}">${data.name}</span>
+            <span class="speaker-role">${data.role === 'moderator' ? '(主持人)' : ''}</span>
+          </div>
+          <div class="content">${escapeHtml(data.content)}</div>
+        </div>`);
+      content.scrollTop = content.scrollHeight;
+      updateSidebar();
+    }
+    else if (type === 'vote') {
+      const content = document.getElementById('content');
+      content.insertAdjacentHTML('beforeend',
+        `<div class="vote-card">
+          <div class="speaker">
+            <span>${data.emoji}</span>
+            <span style="color:${data.color}">${data.name}</span>
+          </div>
+          <div class="score-big">${data.score ?? '?'}/10</div>
+          <div class="content">${escapeHtml(data.content)}</div>
+        </div>`);
+      content.scrollTop = content.scrollHeight;
+      const card = document.querySelector(`.agent-card[data-role="${data.role}"]`);
+      if (card) card.querySelector('.score').textContent = `${data.score}/10`;
+    }
+    else if (type === 'done') {
+      const content = document.getElementById('content');
+      if (data.report) {
+        content.insertAdjacentHTML('beforeend',
+          `<div class="report-section"><h3>📋 最终共识报告</h3>${escapeHtml(data.report)}</div>`);
+      }
+      document.querySelector('.status-dot').style.background = '#f59e0b';
+      document.querySelector('.status-dot').style.animation = 'none';
+      document.getElementById('phaseInfo').textContent = '辩论结束';
+    }
+  }
+
+  function updateSidebar() {
+    document.getElementById('agentList').innerHTML =
+      Object.values(agents).map(a =>
+        `<div class="agent-card" data-role="${a.role}" style="border-left:3px solid ${a.color}">
+          <span class="emoji">${a.emoji}</span>
+          <span class="name">${a.name}</span>
+          <span class="score">-</span>
+        </div>`
+      ).join('');
+  }
+
+  function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+  }
+
+  setInterval(() => { if (ws.readyState === 1) ws.send('ping'); }, 30000);
+</script>
+</body>
+</html>
